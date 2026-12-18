@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Finca Tracker</title>
+<meta name="claude:search" content="A field app for tracking a vineyard and orchard: map trees, vine rows, vines and trellis posts by GPS, score their health or condition, and log irrigation, pruning, canopy work, fertilizer, pest control and harvests. Built for phones in the field with big buttons, saves without signal, and moves data to a computer with a backup file. Similar to farm management or vineyard record apps.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Finca">
+<meta name="theme-color" content="#5a1630">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">Finca Tracker</div>
+  <div id="status" aria-live="polite"></div>
+</header>
+<div id="banner" hidden></div>
+<main id="view"><p class="loading">Opening your farm…</p></main>
+<div id="mapwrap" hidden>
+  <div id="map"></div>
+  <div class="mapbar" id="mapbar"></div>
+  <div class="maptools">
+    <button type="button" data-act="mapAdd" aria-label="Add on map">+</button>
+    <button type="button" data-act="mapLocate" aria-label="Show where I am"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg></button>
+    <button type="button" data-act="mapLayer" aria-label="Switch satellite or street map" id="layerBtn">Map</button>
+    <button type="button" data-act="mapSave" aria-label="Save this map area for use without signal"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 19h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div id="maphint" hidden></div>
+</div>
+<nav id="tabs">
+  <button type="button" data-tab="here"><svg viewBox="0 0 24 24"><path d="M12 22s7-7.1 7-12.5A7 7 0 0 0 5 9.5C5 14.9 12 22 12 22z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="9.5" r="2.6" fill="currentColor"/></svg><span>Here</span></button>
+  <button type="button" data-tab="map"><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z M9 4v14 M15 6v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Map</span></button>
+  <button type="button" data-tab="lists"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="6" r="1.6" fill="currentColor"/><circle cx="4" cy="12" r="1.6" fill="currentColor"/><circle cx="4" cy="18" r="1.6" fill="currentColor"/></svg><span>Records</span></button>
+  <button type="button" data-tab="plan"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 10h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Plan</span></button>
+  <button type="button" data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg><span>More</span></button>
+</nav>
+<div id="sheetwrap" hidden>
+  <div class="scrim" data-act="closeSheet"></div>
+  <section id="sheet" role="dialog" aria-modal="true"></section>
+</div>
+<div id="toast" hidden></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+<input type="file" id="photoFile" accept="image/*" capture="environment" hidden>
+<script src="vendor/leaflet.js"></script>
+<script src="core.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

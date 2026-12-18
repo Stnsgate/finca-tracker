@@ -152,6 +152,18 @@ textarea{min-height:80px;resize:vertical}
 #maphint button{background:#fff;color:var(--wine);border:0;border-radius:10px;min-height:40px;padding:6px 12px;font-weight:700}
 .leaflet-container{font:inherit}
 
+.guide{display:grid;justify-items:center;gap:6px;padding:10px 0 16px}
+.garrow{width:170px;height:170px;border-radius:50%;background:var(--panel);display:grid;place-items:center;color:var(--wine2);transition:transform .4s ease}
+.garrow svg{width:110px;height:110px}
+.garrow.here{color:var(--ok)}
+.gdist{font-size:44px;font-weight:800;line-height:1}
+.gdir{color:var(--soft);text-align:center;max-width:32em}
+.blabel{transform:translate(-50%,-50%);color:#fff;font-weight:700;font-size:13px;text-align:center;text-shadow:0 1px 3px #000,0 0 2px #000;white-space:nowrap;pointer-events:none}
+#maplegend{position:absolute;left:10px;bottom:12px;z-index:550;background:rgba(255,255,255,.95);color:#1d1216;border-radius:12px;padding:8px 10px;font-size:13px;width:200px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+#maplegend .lbar{height:10px;border-radius:5px;margin:5px 0 3px}
+#maplegend .lends{display:flex;justify-content:space-between}
+#maphint:not([hidden])~#maplegend{bottom:80px}
+.btn[disabled]{opacity:.5}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(var(--nav) + 12px);z-index:60;background:#1d1216;color:#fff;border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 4px 18px rgba(0,0,0,.35);max-width:620px;margin:0 auto}
 #toast span{flex:1}
 #toast button{border:0;background:#fff;color:#1d1216;border-radius:10px;min-height:42px;padding:6px 12px;font-weight:700}

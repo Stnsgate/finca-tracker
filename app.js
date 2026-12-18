@@ -14,7 +14,7 @@
   const savePrefs = () => { try { localStorage.setItem('finca-prefs', JSON.stringify(P)); } catch (e) { /* not kept */ } };
 
   // ---------- state ----------
-  const S = { tab: 'here', list: 'blocks', block: null, row: null, q: '', mapShow: { row: true, vine: true, post: true, tree: true, pest: true, block: true }, placing: null, sheetBack: null };
+  const S = { tab: 'here', list: 'blocks', block: null, row: null, q: '', mapShow: { row: true, vine: true, post: true, tree: true, pest: true, block: true, pass: true }, placing: null, sheetBack: null };
 
   // ---------- icons ----------
   const ICON = {
@@ -23,6 +23,8 @@
     post: '<svg viewBox="0 0 24 24"><rect x="10" y="3" width="4" height="19" rx="1" fill="currentColor"/><path d="M2 8h20M2 13h20" stroke="currentColor" stroke-width="1.6"/></svg>',
     pest: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="14" rx="5" ry="6.5" fill="currentColor"/><circle cx="12" cy="6" r="3" fill="currentColor"/><path d="M7 11L3 9M7 15H2.5M7.5 19l-3 2.5M17 11l4-2M17 15h4.5M16.5 19l3 2.5M10.5 3.5L9 1.5M13.5 3.5L15 1.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     row: '<svg viewBox="0 0 24 24"><circle cx="4" cy="12" r="3" fill="currentColor"/><circle cx="20" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 12h10" stroke="currentColor" stroke-width="2" stroke-dasharray="2 2.5"/></svg>',
+    pass: '<svg viewBox="0 0 24 24"><path d="M4 20c3-8 6 2 9-6s5-6 7-10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="1 4"/><circle cx="4" cy="20" r="2.5" fill="currentColor"/><path d="M17 3h4v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+    walk: '<svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>',
     note: '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M8 11h8M8 15h8M8 19h5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
   };
 
@@ -35,8 +37,10 @@
     try {
       navigator.geolocation.watchPosition(p => {
         const f = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy || 99), at: Date.now() };
+        if (G.last && C.dist(G.last.lat, G.last.lon, f.lat, f.lon) >= Math.max(4, f.acc)) G.course = { deg: C.bearing(G.last.lat, G.last.lon, f.lat, f.lon), at: f.at };
         G.last = f; G.err = null;
-        G.fixes = G.fixes.concat(f).filter(x => f.at - x.at < 15000 && C.dist(x.lat, x.lon, f.lat, f.lon) < Math.max(20, f.acc * 2)).slice(-8);
+        if (T.on) trackFix(f);
+        G.fixes = G.fixes.concat(f).filter(x => f.at - x.at < 15000 && C.dist(x.lat, x.lon, f.lat, f.lon) < Math.max(5, f.acc)).slice(-8);
         onGps();
       }, e => {
         G.err = e.code === 1 ? 'denied' : 'weak';
@@ -51,6 +55,8 @@
   }
   function onGps() {
     status();
+    if (W.id) drawGuide();
+    if (T.on) drawTrackSheet();
     const now = Date.now();
     if (now - G.t < 1200) return;
     G.t = now;
@@ -96,7 +102,7 @@
     $('#sheetwrap').hidden = false;
     $('#sheet').scrollTop = 0;
   }
-  function closeSheet() { $('#sheetwrap').hidden = true; $('#sheet').innerHTML = ''; S.sheetBack = null; render(); }
+  function closeSheet() { W.id = null; $('#sheetwrap').hidden = true; $('#sheet').innerHTML = ''; S.sheetBack = null; render(); }
   function confirmBox(text, ok, fn, back) {
     sheet('Are you sure?', '<p>' + esc(text) + '</p><div class="row-btns"><button type="button" class="btn ghost" data-act="sheetBack">Cancel</button><button type="button" class="btn danger" id="okBtn">' + esc(ok) + '</button></div>', { back: back || closeSheet });
     $('#okBtn').onclick = fn;
@@ -185,7 +191,8 @@
       '<button type="button" class="alt" data-act="add" data-k="tree">' + ICON.tree + 'Add tree</button>' +
       '<button type="button" class="alt" data-act="add" data-k="pest">' + ICON.pest + 'Mark pest</button>' +
       '<button type="button" class="plain" data-act="add" data-k="row">' + ICON.row + 'Row start or end</button>' +
-      '<button type="button" class="plain" data-act="add" data-k="note">' + ICON.note + 'Note here</button></div>';
+      '<button type="button" class="plain" data-act="add" data-k="note">' + ICON.note + 'Note here</button>' +
+      '<button type="button" class="plain" data-act="passStart">' + ICON.pass + (T.on ? 'Pass running…' : 'Record a pass') + '</button></div>';
     if (!all.length) {
       h += '<h2>Getting started</h2><div class="empty"><p>Your farm is empty. Walk to the first post of a row and tap <b>Row start or end</b>. At the last post, tap it again to finish the row. Then you can number its vines and posts in one go, or add them one by one as you walk.</p><p>For trees, stand next to a tree and tap <b>Add tree</b>.</p>' +
         '<div class="row-btns"><button type="button" class="btn ghost" data-act="sample">Try it with a sample farm</button></div></div>';
@@ -300,6 +307,7 @@
     S.form = { kind, at, edit: ex ? ex.id : null, then: opts.then };
   }
   function nearestBlock(at) {
+    for (const b of blocks()) { const o = C.parsePts(b.outline); if (o.length > 2 && C.inPoly(at.lat, at.lon, o)) return b.id; }
     const n = C.nearest(items().filter(i => i.kind !== 'block' && i.kind !== 'pest' && (i.blockId || i.rowId)), at.lat, at.lon, 1, 60)[0];
     if (!n) return null;
     return n.item.blockId || (byId(n.item.rowId) || {}).blockId || null;
@@ -389,6 +397,8 @@
     h += '<h2>History</h2>' + (logs.length ? '<ul class="hist">' + logs.slice(0, 40).map(logLi).join('') + '</ul>' : '<p class="soft">Nothing logged yet.</p>');
     if (it.kind === 'pest' && it.nearId && byId(it.nearId)) h += '<p class="soft">Found next to ' + esc(title(byId(it.nearId))) + '.</p>';
     h += '<h2>More</h2><div class="row-btns">' +
+      (C.hasLoc(it) && it.kind !== 'block' ? '<button type="button" class="btn olive small" data-act="walk" data-id="' + esc(it.id) + '">Walk me there</button>' : '') +
+      (it.kind === 'block' ? '<button type="button" class="btn olive small" data-act="outline" data-id="' + esc(it.id) + '">' + (it.outline ? 'Redo outline' : 'Outline this block') + '</button>' : '') +
       (C.hasLoc(it) ? '<button type="button" class="btn ghost small" data-act="showOnMap" data-id="' + esc(it.id) + '">Show on map</button>' : '') +
       '<button type="button" class="btn ghost small" data-act="edit" data-id="' + esc(it.id) + '">Edit</button>' +
       (it.kind !== 'block' && it.kind !== 'row' ? '<button type="button" class="btn ghost small" data-act="moveHere" data-id="' + esc(it.id) + '">Move to where I stand</button>' : '') +
@@ -419,9 +429,11 @@
     if (l.acidity) bits.push(l.acidity + ' g/L acidity');
     if (l.ph) bits.push('pH ' + l.ph);
     if (l.bunches) bits.push(l.bunches + ' bunches');
+    if (l.distM) bits.push('Pass ' + (l.distM >= 1000 ? C.fmtNum(l.distM / 1000, 2) + ' km' : C.fmtNum(l.distM) + ' m') + (l.rowIds ? ', ' + String(l.rowIds).split('|').filter(Boolean).length + ' rows covered' : ''));
     return '<li><b>' + esc(C.LOG[l.kind] || 'Entry') + '</b> · ' + esc(C.niceDate(l.date)) + (l.sample ? '<span class="mark">Sample</span>' : '') +
       (bits.length ? '<br>' + esc(bits.join(' · ')) : '') + (l.notes ? '<br><span class="soft">' + esc(l.notes) + '</span>' : '') +
       (l.photo ? '<img alt="Photo" src="' + esc(l.photo) + '">' : '') +
+      (l.track ? ' <button type="button" class="back" data-act="showPass" data-id="' + esc(l.id) + '">Show path</button>' : '') +
       ' <button type="button" class="back" data-act="editLog" data-id="' + esc(l.id) + '">Edit</button></li>';
   }
 
@@ -465,11 +477,13 @@
       if (vineish || (!tgt)) h += '<div class="pair">' + field('Sugar (°Brix)', numIn('brix', v.brix, '24.5')) + field('Acidity (g/L)', numIn('acidity', v.acidity, '5.8')) + '</div><div class="pair">' + field('pH', numIn('ph', v.ph, '3.6')) + field('Bunches', numIn('bunches', v.bunches, '', '1')) + '</div>';
     }
     if (kind === 'note') h += photoField(v.photo);
+    const tr = opts.track || (ex && ex.track ? { distM: ex.distM, rowIds: ex.rowIds, minutes: ex.minutes } : null);
+    if (tr) h += '<div class="card"><p><b>Recorded pass:</b> ' + passSummary(tr) + '</p></div>';
     h += notes(v.notes);
     h += '<div class="save"><button type="button" class="btn" data-act="saveLog">Save ' + esc((C.LOG[kind] || 'entry').toLowerCase()) + '</button></div>';
     if (ex) h += '<div class="row-btns"><button type="button" class="btn danger small" data-act="delLog" data-id="' + esc(ex.id) + '">Delete this entry</button></div>';
     sheet((ex ? 'Edit ' : '') + esc(C.LOG[kind] || 'Entry'), h, { back: tgt ? () => openItem(tgt.id) : opts.back });
-    S.log = { kind, targetId, at: opts.at, edit: ex ? ex.id : null, planId: opts.planId };
+    S.log = { kind, targetId, at: opts.at, edit: ex ? ex.id : null, planId: opts.planId, track: opts.track || null };
   }
 
   async function saveLog() {
@@ -487,6 +501,7 @@
     if ('organic' in f) rec.organic = f.organic === 'Yes';
     if ('broken' in f) rec.broken = f.broken === 'Yes';
     if (f.photo) rec.photo = f.photo;
+    if (F.track && !ex) { rec.track = F.track.track; rec.distM = Math.round(F.track.distM); rec.rowIds = F.track.rowIds; rec.passStart = F.track.start; if (rec.minutes == null) rec.minutes = F.track.minutes; if (F.kind === 'water' && F.track.rowIds) rec.rowIds = F.track.rowIds; }
     const changes = [rec];
     const tgt = rec.itemId ? byId(rec.itemId) : null;
     if (tgt && (F.kind === 'health' || F.kind === 'check')) {
@@ -503,6 +518,7 @@
       if (p) { const p2 = Object.assign({}, p, { lastDone: rec.date }); if (Number(p.every) > 0) { let d = p.due; while (d <= rec.date) d = C.addDays(d, p.every); p2.due = d; } else p2.done = true; changes.push(p2); }
     }
     await Store.save(changes);
+    if (F.track) clearPassDraft();
     closeSheet();
     toast((C.LOG[F.kind] || 'Entry') + ' saved.', [['Undo', async () => { if (ex) await Store.save(changes.map(c => c.id === ex.id ? ex : c)); else { await Store.remove([rec.id]); if (tgt) await Store.save(tgt); if (F.planId) { const p = Store.get(F.planId); if (p) await Store.save(Object.assign({}, p)); } } render(); toast('Undone.'); }]]);
     if (tgt) openItem(tgt.id);
@@ -600,7 +616,8 @@
     h += '<div class="head"><h1>' + esc(b.name) + (b.sample ? '<span class="mark">Sample</span>' : '') + '</h1><button type="button" class="btn ghost small" data-act="item" data-id="' + esc(b.id) + '">Log or edit</button></div>';
     h += '<p class="soft">' + esc([b.crop, b.variety].filter(Boolean).join(' · ')) + '</p>';
     h += '<div class="stats"><div><b>' + (t.rows || 0) + '</b><span>rows</span></div><div><b>' + (t.vines || 0) + '</b><span>vines</span></div><div><b>' + (t.posts || 0) + '</b><span>posts</span></div><div><b>' + (t.trees || 0) + '</b><span>trees</span></div></div>';
-    h += '<p>This season (' + C.seasonLabel() + '): water ' + C.fmtWater(t.waterL || 0) + ' · harvest ' + C.fmtNum(t.harvestKg || 0) + ' kg' + (t.broken ? ' · <b>' + t.broken + ' broken posts</b>' : '') + (t.pests ? ' · ' + t.pests + ' active pests' : '') + '</p>';
+    const ha = C.areaHa(C.parsePts(b.outline));
+    h += '<p>' + (ha ? '<b>' + C.fmtNum(ha, 2) + ' ha</b> · ' : '') + 'This season (' + C.seasonLabel() + '): water ' + C.fmtWater(t.waterL || 0) + (ha && t.waterL ? ' (' + C.fmtWater(t.waterL / ha) + ' per ha)' : '') + ' · harvest ' + C.fmtNum(t.harvestKg || 0) + ' kg' + (t.broken ? ' · <b>' + t.broken + ' broken posts</b>' : '') + (t.pests ? ' · ' + t.pests + ' active pests' : '') + '</p>';
     const rows = rowsOf(b.id);
     if (rows.length) {
       h += '<h2>Rows</h2><ul class="list">' + rows.map(r => {
@@ -608,6 +625,7 @@
         return '<li><button type="button" data-act="openRow" data-id="' + esc(r.id) + '"><span class="grow"><span class="t">Row ' + esc(r.num) + '</span><span class="s">' + esc([r.variety, rt.vines + ' vines', rt.posts + ' posts', rt.broken ? rt.broken + ' broken' : '', r.lat2 == null ? 'No end point yet' : ''].filter(Boolean).join(' · ')) + '</span></span><span class="r">›</span></button></li>';
       }).join('') + '</ul>';
     }
+    h += '<div class="row-btns"><button type="button" class="btn olive small" data-act="outline" data-id="' + esc(b.id) + '">' + (b.outline ? 'Redo outline' : 'Outline this block') + '</button>' + (b.outline ? '<button type="button" class="btn ghost small" data-act="showOnMap" data-id="' + esc(b.id) + '">Show on map</button>' : '') + '</div>';
     const trees = items('tree').filter(x => x.blockId === b.id).sort(sortNum);
     if (trees.length) h += '<h2>Trees</h2><ul class="list">' + trees.map(x => itemLi(x)).join('') + '</ul>';
     const logs = logsOf(b.id);
@@ -701,7 +719,7 @@
     const bl = blocks();
     if (bl.length) {
       h += '<div class="scroll"><table class="tbl"><thead><tr><th>Block</th><th>Water</th><th>Harvest</th><th>Broken posts</th></tr></thead><tbody>' +
-        bl.map(b => { const t = tot.blocks.get(b.id) || {}; return '<tr><td>' + esc(b.name) + '</td><td>' + C.fmtWater(t.waterL || 0) + '</td><td>' + C.fmtNum(t.harvestKg || 0) + ' kg</td><td>' + (t.broken || 0) + '</td></tr>'; }).join('') +
+        bl.map(b => { const t = tot.blocks.get(b.id) || {}; const ha = C.areaHa(C.parsePts(b.outline)); return '<tr><td>' + esc(b.name) + (ha ? ' <small>' + C.fmtNum(ha, 2) + ' ha</small>' : '') + '</td><td>' + C.fmtWater(t.waterL || 0) + (ha && t.waterL ? '<br><small>' + C.fmtWater(t.waterL / ha) + '/ha</small>' : '') + '</td><td>' + C.fmtNum(t.harvestKg || 0) + ' kg</td><td>' + (t.broken || 0) + '</td></tr>'; }).join('') +
         '</tbody></table></div>';
     }
     h += '<p>' + tot.feeds + ' fertilizer and ' + tot.sprays + ' pest control entries' + (tot.feeds + tot.sprays ? ', ' + tot.organic + ' of them organic approved.' : '.') + '</p>';
@@ -754,10 +772,10 @@
     const it = id => byId(id);
     if (which === 'items') {
       const list = items().sort((a, b) => a.kind.localeCompare(b.kind) || sortNum(a, b));
-      return C.csv(list, [['kind', 'Type'], [r => blockName(r.blockId || (it(r.rowId) || {}).blockId), 'Block'], [r => r.rowId && it(r.rowId) ? it(r.rowId).num : '', 'Row'], ['num', 'Number'], [r => r.name || r.variety || r.species || r.pest || '', 'Name or variety'], ['score', 'Score (1-5)'], [r => r.broken ? 'Yes' : '', 'Broken'], ['status', 'Status'], ['lat', 'Latitude'], ['lon', 'Longitude'], ['lat2', 'Row end latitude'], ['lon2', 'Row end longitude'], ['notes', 'Notes'], [r => r.sample ? 'Sample' : '', 'Sample']]);
+      return C.csv(list, [['kind', 'Type'], [r => blockName(r.blockId || (it(r.rowId) || {}).blockId), 'Block'], [r => r.rowId && it(r.rowId) ? it(r.rowId).num : '', 'Row'], ['num', 'Number'], [r => r.name || r.variety || r.species || r.pest || '', 'Name or variety'], ['score', 'Score (1-5)'], [r => r.broken ? 'Yes' : '', 'Broken'], ['status', 'Status'], ['lat', 'Latitude'], ['lon', 'Longitude'], ['lat2', 'Row end latitude'], ['lon2', 'Row end longitude'], [r => r.kind === 'block' && r.outline ? C.fmtNum(C.areaHa(C.parsePts(r.outline)), 3) : '', 'Hectares'], ['notes', 'Notes'], [r => r.sample ? 'Sample' : '', 'Sample']]);
     }
     const logs = Store.list('log').sort((a, b) => String(a.date).localeCompare(b.date));
-    return C.csv(logs, [['date', 'Date'], [r => C.LOG[r.kind], 'Work'], [r => r.itemId && it(r.itemId) ? title(it(r.itemId)) : '', 'For'], ['score', 'Score'], ['symptoms', 'Seen'], ['minutes', 'Minutes'], ['liters', 'Water (L)'], ['method', 'Method'], ['style', 'Pruning'], ['buds', 'Buds per vine'], ['op', 'Canopy work'], ['product', 'Product'], [r => r.organic == null ? '' : r.organic ? 'Yes' : 'No', 'Organic'], ['target', 'Against'], ['amount', 'Amount'], ['unit', 'Unit'], ['kg', 'Kg'], ['grade', 'Grade'], ['brix', 'Brix'], ['acidity', 'Acidity g/L'], ['ph', 'pH'], ['bunches', 'Bunches'], ['notes', 'Notes'], [r => r.sample ? 'Sample' : '', 'Sample']]);
+    return C.csv(logs, [['date', 'Date'], [r => C.LOG[r.kind], 'Work'], [r => r.itemId && it(r.itemId) ? title(it(r.itemId)) : '', 'For'], ['score', 'Score'], ['symptoms', 'Seen'], ['minutes', 'Minutes'], ['liters', 'Water (L)'], ['method', 'Method'], ['style', 'Pruning'], ['buds', 'Buds per vine'], ['op', 'Canopy work'], ['product', 'Product'], [r => r.organic == null ? '' : r.organic ? 'Yes' : 'No', 'Organic'], ['target', 'Against'], ['amount', 'Amount'], ['unit', 'Unit'], ['kg', 'Kg'], ['grade', 'Grade'], ['brix', 'Brix'], ['acidity', 'Acidity g/L'], ['ph', 'pH'], ['bunches', 'Bunches'], ['distM', 'Pass distance (m)'], [r => r.rowIds ? String(r.rowIds).split('|').filter(Boolean).length : '', 'Rows covered'], ['notes', 'Notes'], [r => r.sample ? 'Sample' : '', 'Sample']]);
   }
 
   // ---------- map ----------
@@ -775,7 +793,7 @@
       $('#layerBtn').textContent = M.useSat ? 'Map' : 'Photo';
       M.layer = L.layerGroup().addTo(M.map);
       M.map.on('zoomend moveend', () => { drawItems(); P.view = [M.map.getCenter().lat, M.map.getCenter().lng, M.map.getZoom()]; savePrefs(); });
-      M.map.on('click', e => { if (S.placing) { const k = S.placing; S.placing = null; $('#maphint').hidden = true; const at = { lat: e.latlng.lat, lon: e.latlng.lng, acc: null }; if (k === 'pick') pickKind(at); else beginAdd(k, at); } });
+      M.map.on('click', e => { if (S.placing === 'corner') { O.pts.push([e.latlng.lat, e.latlng.lng]); cornerHint(); drawItems(); return; } if (S.placing) { const k = S.placing; S.placing = null; $('#maphint').hidden = true; const at = { lat: e.latlng.lat, lon: e.latlng.lng, acc: null }; if (k === 'pick') pickKind(at); else beginAdd(k, at); } });
     }
     mapBar();
     setTimeout(() => {
@@ -793,8 +811,8 @@
     else M.map.setView([-32.95, -68.85], 10);
   }
   function mapBar() {
-    const k = [['vine', 'Vines'], ['post', 'Posts'], ['tree', 'Trees'], ['pest', 'Pests'], ['row', 'Rows']];
-    $('#mapbar').innerHTML = k.map(([x, l]) => '<button type="button" data-act="mapShow" data-k="' + x + '" class="' + (S.mapShow[x] ? 'on' : '') + '">' + l + '</button>').join('');
+    const k = [['vine', 'Vines'], ['post', 'Posts'], ['tree', 'Trees'], ['pest', 'Pests'], ['row', 'Rows'], ['pass', 'Passes']];
+    $('#mapbar').innerHTML = '<button type="button" data-act="colorMenu" class="' + (P.rowColor ? 'on' : '') + '">Color rows: ' + esc(COLOR_BY[P.rowColor || ''].label) + '</button>' + k.map(([x, l]) => '<button type="button" data-act="mapShow" data-k="' + x + '" class="' + (S.mapShow[x] ? 'on' : '') + '">' + l + '</button>').join('');
   }
   function drawItems() {
     if (!M.map) return;
@@ -802,12 +820,16 @@
     const z = M.map.getZoom();
     const b = M.map.getBounds().pad(0.3);
     const all = items();
+    drawOutlines(z);
+    if (S.mapShow.pass) drawPasses();
+    const RC = rowColors();
     for (const it of all) {
       if (!S.mapShow[it.kind] && it.kind !== 'block') continue;
       if (it.kind === 'row') {
         const e = C.rowEnds(it);
         if (e) {
-          L.polyline([[e[0].lat, e[0].lon], [e[1].lat, e[1].lon]], { color: '#f8e7ee', weight: 3, opacity: .85 }).addTo(M.layer).on('click', () => openItem(it.id));
+          const rc = RC.get(it.id);
+          L.polyline([[e[0].lat, e[0].lon], [e[1].lat, e[1].lon]], rc ? { color: rc, weight: z >= 18 ? 7 : 5, opacity: .95 } : { color: P.rowColor ? '#9aa0a6' : '#f8e7ee', weight: 3, opacity: .85, dashArray: P.rowColor ? '4 6' : null }).addTo(M.layer).on('click', () => openItem(it.id));
           if (z >= 17) L.marker([e[0].lat, e[0].lon], { icon: L.divIcon({ className: '', html: '<div style="background:#5a1630;color:#fff;border-radius:6px;padding:1px 5px;font-size:12px;font-weight:700;white-space:nowrap;transform:translate(-50%,-130%)">R' + esc(it.num) + '</div>' }) }).addTo(M.layer).on('click', () => openItem(it.id));
         } else if (C.hasLoc(it)) L.circleMarker([it.lat, it.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#5a1630', fillOpacity: 1 }).addTo(M.layer).on('click', () => openItem(it.id));
         continue;
@@ -858,9 +880,265 @@
     toast(failed ? 'Saved ' + done + ' map pictures. ' + failed + ' failed; try again with better signal.' : 'This area’s satellite map now works without signal.');
   }
 
+  // ---------- walk me there ----------
+  const W = { id: null, heading: null, listening: false };
+  function walkTo(id) {
+    const it = byId(id);
+    if (!it || !C.hasLoc(it)) return toast('This one has no location.');
+    W.id = id;
+    sheet('Walk to ' + esc(title(it)),
+      '<div class="guide"><div class="garrow" id="wArrow">' + ICON.walk + '</div><div class="gdist" id="wDist">…</div><div class="gdir" id="wDir"></div></div>' +
+      '<div class="row-btns"><button type="button" class="btn ghost" data-act="compass" id="wComp">' + (W.heading != null ? 'Compass on' : 'Turn on compass') + '</button><button type="button" class="btn" data-act="item" data-id="' + esc(id) + '">I’m here, open it</button></div>' +
+      '<p class="soft" style="font-size:14px">With the compass on, the arrow points the way to go. Without it, the arrow follows the direction you are walking.</p>',
+      { back: () => { W.id = null; openItem(id); } });
+    W.id = id;
+    drawGuide();
+  }
+  function drawGuide() {
+    const it = byId(W.id), f = fixNow();
+    const A = $('#wArrow'), D = $('#wDist'), R = $('#wDir');
+    if (!it || !A) { W.id = null; return; }
+    if (!f) { D.textContent = 'Finding you…'; R.textContent = 'Stand still in the open for a few seconds.'; return; }
+    const d = C.dist(f.lat, f.lon, it.lat, it.lon), br = C.bearing(f.lat, f.lon, it.lat, it.lon);
+    const course = G.course && Date.now() - G.course.at < 15000 ? G.course.deg : null;
+    const head = W.heading != null ? W.heading : course;
+    const rot = head != null ? br - head : br;
+    A.style.transform = 'rotate(' + Math.round(rot) + 'deg)';
+    A.classList.toggle('here', d <= 3);
+    if (d <= 3) { D.textContent = 'You have arrived'; R.textContent = 'Within 3 m (GPS ±' + f.acc + ' m).'; return; }
+    D.textContent = (d >= 1000 ? C.fmtNum(d / 1000, 2) + ' km' : C.fmtNum(d) + ' m');
+    R.textContent = 'Head ' + C.compassWord(br) + (head == null ? '. Arrow shows north at the top; start walking or turn on the compass.' : '.') + (f.acc > d ? ' GPS is ±' + f.acc + ' m, so you are close.' : '');
+  }
+  function onOrient(e) {
+    let h = null;
+    if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+    else if (e.absolute && typeof e.alpha === 'number') h = 360 - e.alpha;
+    if (h == null) return;
+    const so = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    W.heading = (h + so + 360) % 360;
+    if (W.id) drawGuide();
+  }
+  async function askCompass() {
+    try {
+      if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        const r = await DeviceOrientationEvent.requestPermission();
+        if (r !== 'granted') return toast('Compass not allowed. The arrow will follow your walking direction.');
+      }
+      if (!W.listening) { addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient); W.listening = true; }
+      setTimeout(() => { const b = $('#wComp'); if (b) b.textContent = W.heading != null ? 'Compass on' : 'No compass found'; }, 1500);
+    } catch (e) { toast('This device has no compass the app can use.'); }
+  }
+
+  // ---------- block outlines ----------
+  const O = { blockId: null, pts: [] };
+  function startOutline(id) { O.blockId = id; O.pts = []; outlineSheet(); }
+  function outlineSheet() {
+    const b = byId(O.blockId);
+    if (!b) return closeSheet();
+    const ha = C.areaHa(O.pts);
+    let h = '<p class="sub">Walk to each corner of ' + esc(b.name) + ' in order around the edge and tap Add corner. Or tap the corners on the map.</p>';
+    h += '<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div><b>' + O.pts.length + '</b><span>corners</span></div><div><b>' + (ha ? C.fmtNum(ha, 2) : '–') + '</b><span>hectares</span></div></div>';
+    h += '<div class="big" style="grid-template-columns:minmax(0,1fr)"><button type="button" data-act="cornerHere">' + ICON.row + 'Add corner here</button></div>';
+    h += '<div class="row-btns" style="margin-top:10px"><button type="button" class="btn ghost small" data-act="cornerMap">Tap corners on the map</button>' + (O.pts.length ? '<button type="button" class="btn ghost small" data-act="cornerUndo">Undo last corner</button>' : '') + (b.outline ? '<button type="button" class="btn danger small" data-act="outlineClear">Remove outline</button>' : '') + '</div>';
+    h += '<div class="save"><button type="button" class="btn" data-act="outlineSave"' + (O.pts.length < 3 ? ' disabled' : '') + '>' + (O.pts.length < 3 ? 'Needs at least 3 corners' : 'Save outline · ' + C.fmtNum(ha, 2) + ' ha') + '</button></div>';
+    sheet('Outline ' + esc(b.name), h, { back: () => openItem(b.id) });
+  }
+  function cornerHint() {
+    const h = $('#maphint');
+    const ha = C.areaHa(O.pts);
+    h.innerHTML = '<span>Tap each corner. ' + O.pts.length + ' so far' + (ha ? ' · ' + C.fmtNum(ha, 2) + ' ha' : '') + '</span>' + (O.pts.length ? '<button type="button" data-act="cornerUndo">Undo</button>' : '') + '<button type="button" data-act="cornerDone">Done</button>';
+    h.hidden = false;
+  }
+  async function saveOutline() {
+    if (O.pts.length < 3) return;
+    const b = Object.assign({}, byId(O.blockId));
+    b.outline = JSON.stringify(O.pts.map(p => [Number(p[0].toFixed(7)), Number(p[1].toFixed(7))]));
+    b.ha = Number(C.areaHa(O.pts).toFixed(3));
+    if (!C.hasLoc(b)) { b.lat = O.pts.reduce((a, p) => a + p[0], 0) / O.pts.length; b.lon = O.pts.reduce((a, p) => a + p[1], 0) / O.pts.length; }
+    const prev = byId(O.blockId);
+    await Store.save(b);
+    O.pts = []; O.blockId = null;
+    closeSheet();
+    toast(b.name + ' outlined: ' + C.fmtNum(b.ha, 2) + ' ha.', [['Undo', async () => { await Store.save(prev); render(); toast('Undone.'); }]]);
+  }
+  function drawOutlines(z) {
+    for (const b of blocks()) {
+      const o = C.parsePts(b.outline);
+      if (o.length < 3) continue;
+      L.polygon(o, { color: '#ffd8e6', weight: 2, fillColor: '#ffd8e6', fillOpacity: .08, interactive: false }).addTo(M.layer);
+      if (z >= 15 && z <= 19) { let la = 0, lo = 0; o.forEach(p => { la += p[0]; lo += p[1]; }); L.marker([la / o.length, lo / o.length], { interactive: false, icon: L.divIcon({ className: '', html: '<div class="blabel">' + esc(b.name) + '<br>' + C.fmtNum(C.areaHa(o), 2) + ' ha</div>' }) }).addTo(M.layer); }
+    }
+    if (S.placing === 'corner' && O.pts.length) {
+      (O.pts.length > 2 ? L.polygon(O.pts, { color: '#f2a900', weight: 3, fillOpacity: .15, interactive: false }) : L.polyline(O.pts, { color: '#f2a900', weight: 3, interactive: false })).addTo(M.layer);
+      O.pts.forEach(p => L.circleMarker(p, { radius: 6, color: '#000', weight: 2, fillColor: '#f2a900', fillOpacity: 1, interactive: false }).addTo(M.layer));
+    }
+  }
+
+  // ---------- record a pass ----------
+  const T = { on: false, kind: 'spray', blockId: '', width: 2, pts: [], start: 0, distM: 0, wake: null };
+  const PASS_KINDS = [['spray', 'Pest control spray'], ['feed', 'Fertilizer'], ['mow', 'Mowing'], ['water', 'Irrigation'], ['prune', 'Pruning'], ['canopy', 'Canopy work'], ['note', 'Other']];
+  function passForm() {
+    const bl = blocks();
+    let h = '<p class="sub">The app saves your path every 5 m while you drive or walk, then shows which rows you covered.</p>';
+    h += field('Work', sel('pkind', PASS_KINDS, P.passKind || 'spray'));
+    h += field('Block', sel('pblock', [['', 'Any block']].concat(bl.map(b => [b.id, b.name])), P.lastBlock || ''));
+    h += field('Count a row as covered when it is within this many meters of your path', numIn('pwidth', P.passWidth || 2, '2', '0.5'));
+    h += '<div class="card"><p>Keep the app open with the screen on. iPhone stops GPS for web apps when the screen locks or you switch apps; the path just pauses until you come back.</p></div>';
+    h += '<div class="save"><button type="button" class="btn" data-act="passGo">Start recording</button></div>';
+    sheet('Record a pass', h);
+  }
+  async function startPass() {
+    const f = readForm($('#sheet'));
+    Object.assign(T, { on: true, kind: f.pkind || 'spray', blockId: f.pblock || '', width: num(f.pwidth) || 2, pts: [], start: Date.now(), distM: 0 });
+    P.passKind = T.kind; P.passWidth = T.width; savePrefs();
+    savePassDraft();
+    keepAwake();
+    trackSheet();
+    T.tick = setInterval(() => { if (T.on) drawTrackSheet(); else clearInterval(T.tick); }, 1000);
+  }
+  function trackFix(f) {
+    if (f.acc > 25) return;
+    const last = T.pts[T.pts.length - 1];
+    if (last) { const d = C.dist(last[0], last[1], f.lat, f.lon); if (d < 5) return; T.distM += d; }
+    T.pts.push([Number(f.lat.toFixed(7)), Number(f.lon.toFixed(7)), Math.round((f.at - T.start) / 1000)]);
+    if (T.pts.length < 50 || T.pts.length % 5 === 0) savePassDraft();
+    if (S.tab === 'map' && M.map) drawLive();
+  }
+  function passRows() {
+    const rows = items('row').filter(r => !T.blockId || r.blockId === T.blockId);
+    return C.rowsCovered(rows, T.pts, T.width);
+  }
+  function trackSheet() {
+    sheet('Recording: ' + esc((PASS_KINDS.find(k => k[0] === T.kind) || [0, ''])[1]),
+      '<div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div><b id="tTime">0:00</b><span>time</span></div><div><b id="tDist">0 m</b><span>distance</span></div><div><b id="tRows">0</b><span>rows covered</span></div></div>' +
+      '<p class="soft" id="tNote"></p>' +
+      '<div class="big" style="grid-template-columns:minmax(0,1fr)"><button type="button" data-act="passStop">Finish and save</button></div>' +
+      '<div class="row-btns" style="margin-top:10px"><button type="button" class="btn ghost small" data-act="closeSheet">Hide, keep recording</button><button type="button" class="btn danger small" data-act="passCancel">Throw away</button></div>');
+    drawTrackSheet();
+  }
+  function drawTrackSheet() {
+    const t = $('#tTime');
+    if (!t) return;
+    const s = Math.round((Date.now() - T.start) / 1000);
+    t.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    $('#tDist').textContent = T.distM >= 1000 ? C.fmtNum(T.distM / 1000, 2) + ' km' : C.fmtNum(T.distM) + ' m';
+    $('#tRows').textContent = passRows().length;
+    const f = fixNow();
+    $('#tNote').textContent = T.pts.length + ' points saved. ' + (f ? (f.acc > 25 ? 'GPS is weak (±' + f.acc + ' m), so points are paused.' : 'GPS ±' + f.acc + ' m.') : 'Waiting for GPS…');
+  }
+  async function stopPass() {
+    const rows = passRows();
+    const minutes = Math.max(1, Math.round((Date.now() - T.start) / 60000));
+    T.on = false; releaseWake(); clearInterval(T.tick);
+    const track = { track: JSON.stringify(T.pts.slice(0, 8000).map(p => [p[0], p[1]])), distM: T.distM, rowIds: rows.map(r => r.id).join('|'), minutes, start: T.start };
+    savePassDraft(track);
+    const target = T.blockId || (rows[0] && rows[0].blockId) || null;
+    closeSheetQuiet();
+    logForm(T.kind, target, { track });
+  }
+  function passSummary(tr) {
+    const ids = String(tr.rowIds || '').split('|').filter(Boolean);
+    const rows = ids.map(byId).filter(Boolean);
+    const groups = {};
+    rows.forEach(r => { (groups[blockName(r.blockId)] = groups[blockName(r.blockId)] || []).push(Number(r.num)); });
+    const txt = Object.entries(groups).map(([bn, ns]) => bn + ' rows ' + rangeText(ns)).join('; ');
+    return (tr.distM >= 1000 ? C.fmtNum(tr.distM / 1000, 2) + ' km' : C.fmtNum(tr.distM || 0) + ' m') + (tr.minutes ? ' in ' + tr.minutes + ' min' : '') + '. ' + (ids.length ? ids.length + ' rows covered: ' + esc(txt) + '.' : 'No mapped rows covered.');
+  }
+  function rangeText(ns) {
+    ns = [...new Set(ns)].sort((a, b) => a - b);
+    const out = [];
+    for (let i = 0; i < ns.length; i++) { let j = i; while (j + 1 < ns.length && ns[j + 1] === ns[j] + 1) j++; out.push(i === j ? String(ns[i]) : ns[i] + '–' + ns[j]); i = j; }
+    return out.join(', ');
+  }
+  function savePassDraft(done) {
+    try { localStorage.setItem('finca-pass', JSON.stringify(done ? { done } : { kind: T.kind, blockId: T.blockId, width: T.width, pts: T.pts, start: T.start, distM: T.distM })); } catch (e) { /* not kept */ }
+  }
+  function clearPassDraft() { try { localStorage.removeItem('finca-pass'); } catch (e) { /* ignore */ } }
+  function resumePass() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('finca-pass') || 'null'); } catch (e) { d = null; }
+    if (!d) return;
+    if (d.done) { toast('You have an unsaved pass.', [['Save it', () => logForm(P.passKind || 'spray', null, { track: d.done })], ['Throw away', () => clearPassDraft()]], 20000); return; }
+    if (Date.now() - d.start > 12 * 3600000) { clearPassDraft(); return; }
+    Object.assign(T, { on: true, kind: d.kind, blockId: d.blockId, width: d.width, pts: d.pts || [], start: d.start, distM: d.distM || 0 });
+    T.tick = setInterval(() => { if (T.on) drawTrackSheet(); else clearInterval(T.tick); }, 1000);
+    keepAwake();
+    toast('Still recording your pass.', [['Open it', () => trackSheet()]], 10000);
+  }
+  async function keepAwake() { try { if (navigator.wakeLock) T.wake = await navigator.wakeLock.request('screen'); } catch (e) { T.wake = null; } }
+  function releaseWake() { try { if (T.wake) T.wake.release(); } catch (e) { /* ignore */ } T.wake = null; }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && T.on && !T.wake) keepAwake(); });
+  const PASS_COLOR = { spray: '#ff7a00', feed: '#8f5b2e', mow: '#2b8a3e', water: '#1c7ed6', prune: '#ae3ec9', canopy: '#5c940d', note: '#495057' };
+  function drawPasses() {
+    const since = C.addDays(C.today(), -60);
+    for (const l of Store.list('log')) {
+      if (!l.track || (l.date < since && l.id !== S.focusPass)) continue;
+      const pts = C.parsePts(l.track);
+      if (pts.length < 2) continue;
+      L.polyline(pts, { color: PASS_COLOR[l.kind] || '#495057', weight: l.id === S.focusPass ? 6 : 4, opacity: .8, dashArray: '8 6' }).addTo(M.layer).on('click', () => logForm(l.kind, l.itemId, { edit: l.id }));
+    }
+    if (T.on) drawLive();
+  }
+  function drawLive() {
+    if (M.live) { M.live.remove(); M.live = null; }
+    if (T.pts.length > 1) M.live = L.polyline(T.pts.map(p => [p[0], p[1]]), { color: '#f2a900', weight: 6, opacity: .95, interactive: false }).addTo(M.map);
+  }
+
+  // ---------- color rows ----------
+  const COLOR_BY = {
+    '': { label: 'Off' },
+    health: { label: 'Vine health', fixed: [1, 5], fmt: v => C.fmtNum(v, 1) + ' of 5' },
+    posts: { label: 'Post condition', fixed: [1, 5], fmt: v => C.fmtNum(v, 1) + ' of 5' },
+    kg: { label: 'Harvest kg', fmt: v => C.fmtNum(v) + ' kg' },
+    brix: { label: 'Brix', fmt: v => C.fmtNum(v, 1) + ' °Brix' },
+    water: { label: 'Water', blue: true, fmt: v => C.fmtWater(v) }
+  };
+  function rowColors() {
+    const out = new Map(), key = P.rowColor;
+    const leg = $('#maplegend');
+    if (!key || !COLOR_BY[key]) { if (leg) leg.hidden = true; return out; }
+    const cfg = COLOR_BY[key];
+    let met = C.rowMetrics(Store.raw(), C.seasonStart());
+    let vals = [...met.entries()].filter(([, m]) => m[key] != null).map(([id, m]) => [id, m[key]]);
+    let when = cfg.fixed ? '' : ' this season';
+    if (!vals.length && !cfg.fixed) {
+      const prev = C.addDays(C.seasonStart(), -365);
+      met = C.rowMetrics(Store.raw(), prev, C.seasonStart());
+      vals = [...met.entries()].filter(([, m]) => m[key] != null).map(([id, m]) => [id, m[key]]);
+      when = ' last season (' + C.seasonLabel(prev) + ')';
+    }
+    let lo, hi;
+    if (cfg.fixed) [lo, hi] = cfg.fixed; else { lo = Math.min(...vals.map(v => v[1])); hi = Math.max(...vals.map(v => v[1])); }
+    for (const [id, v] of vals) { const t = hi > lo ? (v - lo) / (hi - lo) : 1; out.set(id, cfg.blue ? C.blueRamp(t) : C.ramp(t)); }
+    if (leg) {
+      const grad = cfg.blue ? 'linear-gradient(90deg,' + C.blueRamp(0) + ',' + C.blueRamp(1) + ')' : 'linear-gradient(90deg,' + C.ramp(0) + ',' + C.ramp(.5) + ',' + C.ramp(1) + ')';
+      leg.innerHTML = vals.length ? '<b>' + esc(cfg.label + when) + '</b><div class="lbar" style="background:' + grad + '"></div><div class="lends"><span>' + esc(cfg.fmt(lo)) + '</span><span>' + esc(cfg.fmt(hi)) + '</span></div>' : '<b>' + esc(cfg.label) + '</b><div>No rows have this recorded yet.</div>';
+      leg.hidden = false;
+    }
+    return out;
+  }
+  function colorMenu() {
+    sheet('Color rows by', '<ul class="list">' + Object.entries(COLOR_BY).map(([k, c]) => '<li><button type="button" data-act="colorBy" data-k="' + k + '"><span class="grow"><span class="t">' + esc(c.label) + '</span><span class="s">' + ({ '': 'Rows drawn plain', health: 'Average score of the scored vines in each row', posts: 'Average post score; broken posts count as 1', kg: 'Kilos logged on each row this season', brix: 'Average Brix logged on each row this season', water: 'Water logged on each row this season' }[k]) + '</span></span>' + ((P.rowColor || '') === k ? '<span class="r">✓</span>' : '') + '</button></li>').join('') + '</ul>');
+  }
+
   // ---------- actions ----------
   const A = {
     closeSheet: () => closeSheet(),
+    walk: el => walkTo(el.dataset.id),
+    compass: () => askCompass(),
+    outline: el => startOutline(el.dataset.id),
+    cornerHere: () => { const f = fixNow(); if (!f) return toast('No GPS position yet.'); O.pts.push([f.lat, f.lon]); outlineSheet(); },
+    cornerUndo: () => { O.pts.pop(); if (S.placing === 'corner') { cornerHint(); drawItems(); } else outlineSheet(); },
+    cornerMap: () => { closeSheetQuiet(); S.tab = 'map'; render(); S.placing = 'corner'; const bk = byId(O.blockId); setTimeout(() => { const o = C.parsePts(bk && bk.outline); if (O.pts.length) M.map.fitBounds(O.pts, { maxZoom: 19, padding: [40, 40] }); else if (bk && C.hasLoc(bk)) M.map.setView([bk.lat, bk.lon], 18); else if (o.length) M.map.fitBounds(o); }, 80); cornerHint(); },
+    outlineSave: () => saveOutline(),
+    outlineClear: () => confirmBox('Remove this block\'s outline?', 'Remove', async () => { const bk = Object.assign({}, byId(O.blockId)); delete bk.outline; bk.ha = null; await Store.save(bk); O.blockId = null; O.pts = []; closeSheet(); toast('Outline removed.'); }, () => outlineSheet()),
+    passStart: () => T.on ? trackSheet() : passForm(),
+    passGo: () => startPass(),
+    passStop: () => stopPass(),
+    passCancel: () => confirmBox('Throw away this pass? The path recorded so far is lost.', 'Throw away', () => { T.on = false; releaseWake(); clearPassDraft(); closeSheet(); toast('Pass thrown away.'); }, () => trackSheet()),
+    showPass: el => { const l = Store.get(el.dataset.id); const pts = C.parsePts(l && l.track); if (!pts.length) return; closeSheetQuiet(); S.tab = 'map'; S.mapShow.pass = true; S.focusPass = l.id; render(); setTimeout(() => M.map.fitBounds(pts, { padding: [30, 30], maxZoom: 19 }), 80); },
+    colorMenu: () => colorMenu(),
+    colorBy: async el => { P.rowColor = el.dataset.k || ''; savePrefs(); closeSheetQuiet(); mapBar(); drawItems(); },
     sheetBack: () => { const b = S.sheetBack; if (b) b(); else closeSheet(); },
     pick: el => { const p = el.parentElement; $$('button', p).forEach(b => b.classList.toggle('on', b === el)); p.dataset.v = el.dataset.v; },
     chip: el => {
@@ -937,11 +1215,12 @@
     mapLocate: () => { const f = fixNow(); if (!f) return toast(G.err === 'denied' ? 'Location is off for this app.' : 'Still finding you…'); M.map.setView([f.lat, f.lon], Math.max(M.map.getZoom(), 18)); drawMe(); },
     mapLayer: () => { M.useSat = !M.useSat; P.street = !M.useSat; savePrefs(); if (M.useSat) { M.map.removeLayer(M.street); M.sat.addTo(M.map); } else { M.map.removeLayer(M.sat); M.street.addTo(M.map); } $('#layerBtn').textContent = M.useSat ? 'Map' : 'Photo'; },
     mapSave: () => saveArea(),
-    cancelPlace: () => { S.placing = null; $('#maphint').hidden = true; },
+    cancelPlace: () => { if (S.placing === 'corner') { S.placing = null; $('#maphint').hidden = true; drawItems(); return outlineSheet(); } S.placing = null; $('#maphint').hidden = true; },
+    cornerDone: () => { S.placing = null; $('#maphint').hidden = true; outlineSheet(); },
     reload: () => location.reload(),
     hideBanner: () => banner('')
   };
-  function closeSheetQuiet() { $('#sheetwrap').hidden = true; S.sheetBack = null; }
+  function closeSheetQuiet() { W.id = null; $('#sheetwrap').hidden = true; S.sheetBack = null; }
   function mapHint() { const h = $('#maphint'); h.innerHTML = '<span>Tap the map where it goes.</span><button type="button" data-act="cancelPlace">Cancel</button>'; h.hidden = false; }
 
   document.addEventListener('click', e => {
@@ -971,6 +1250,7 @@
     status();
     render();
     startGPS();
+    resumePass();
     if (!PREVIEW && 'serviceWorker' in navigator && location.protocol === 'https:') {
       navigator.serviceWorker.register('sw.js').then(reg => {
         reg.addEventListener('updatefound', () => {
@@ -980,6 +1260,6 @@
       }).catch(() => { /* offline support unavailable */ });
     }
   }
-  window.FincaApp = { A, S, render, start, G, beginAdd, M };
+  window.FincaApp = { A, S, render, start, G, beginAdd, M, T, O, W, P };
   if (!window.FINCA_NO_AUTOSTART) start();
 })();

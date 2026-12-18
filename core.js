@@ -91,6 +91,94 @@
     return { lat: la / w, lon: lo / w, acc: Math.round(Math.max(1, best / Math.sqrt(fixes.length > 1 ? 2 : 1))) };
   };
 
+  // Compass bearing in degrees (0 = north) from point 1 to point 2.
+  C.bearing = (a1, o1, a2, o2) => {
+    const y = Math.sin(rad(o2 - o1)) * Math.cos(rad(a2));
+    const x = Math.cos(rad(a1)) * Math.sin(rad(a2)) - Math.sin(rad(a1)) * Math.cos(rad(a2)) * Math.cos(rad(o2 - o1));
+    return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  };
+  C.compassWord = b => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round(((b % 360) + 360) % 360 / 45) % 8];
+
+  // Outline helpers. pts = [[lat, lon], ...]
+  C.parsePts = s => { try { const a = typeof s === 'string' ? JSON.parse(s) : s; return Array.isArray(a) ? a.filter(p => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])) : []; } catch (e) { return []; } };
+  C.areaHa = pts => {
+    if (!pts || pts.length < 3) return 0;
+    const la0 = pts[0][0], lo0 = pts[0][1];
+    const q = pts.map(p => C.xy(p[0], p[1], la0, lo0));
+    let a = 0;
+    for (let i = 0; i < q.length; i++) { const j = (i + 1) % q.length; a += q[i].x * q[j].y - q[j].x * q[i].y; }
+    return Math.abs(a) / 2 / 10000;
+  };
+  C.inPoly = (lat, lon, pts) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [yi, xi] = pts[i], [yj, xj] = pts[j];
+      if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  C.pathLength = pts => { let d = 0; for (let i = 1; i < pts.length; i++) d += C.dist(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]); return d; };
+
+  // Rows a recorded pass went along: a row counts when at least 60% of it lies within `width` m of the path.
+  C.rowsCovered = (rows, path, width = 2) => {
+    if (!path || path.length < 2) return [];
+    const segs = [];
+    for (let i = 1; i < path.length; i++) segs.push([{ lat: path[i - 1][0], lon: path[i - 1][1] }, { lat: path[i][0], lon: path[i][1] }]);
+    const near = (lat, lon) => { for (const s of segs) if (C.segDist(lat, lon, s[0], s[1]).d <= width) return true; return false; };
+    const out = [];
+    for (const r of rows) {
+      const e = C.rowEnds(r);
+      if (!e) continue;
+      const n = Math.max(5, Math.min(40, Math.round(C.rowLength(r) / 3)));
+      let hit = 0;
+      for (let i = 0; i <= n; i++) { const t = i / n; if (near(e[0].lat + (e[1].lat - e[0].lat) * t, e[0].lon + (e[1].lon - e[0].lon) * t)) hit++; }
+      if (hit / (n + 1) >= 0.6) out.push(r);
+    }
+    return out;
+  };
+
+  // Figures per row for colouring the map.
+  C.rowMetrics = (recs, since, until) => {
+    const items = recs.filter(r => r.t === 'item' && !r.deleted);
+    const m = new Map();
+    const M = id => { if (!m.has(id)) m.set(id, { hs: 0, hn: 0, ps: 0, pn: 0, broken: 0, kg: 0, brix: [], waterL: 0, hasKg: false }); return m.get(id); };
+    for (const it of items) {
+      if (it.kind === 'row') M(it.id);
+      if (it.kind === 'vine' && it.rowId && Number(it.score)) { const x = M(it.rowId); x.hs += Number(it.score); x.hn++; }
+      if (it.kind === 'post' && it.rowId) { const x = M(it.rowId); const sc = it.broken ? 1 : Number(it.score); if (sc) { x.ps += sc; x.pn++; } if (it.broken || sc === 1) x.broken++; }
+    }
+    for (const l of recs) {
+      if (l.t !== 'log' || l.deleted || (since && (l.date || '') < since) || (until && (l.date || '') >= until)) continue;
+      const ids = [];
+      if (l.itemId && m.has(l.itemId)) ids.push(l.itemId);
+      if (l.kind === 'water' && l.rowIds) for (const id of String(l.rowIds).split('|')) if (m.has(id) && !ids.includes(id)) ids.push(id);
+      for (const id of ids) {
+        const x = m.get(id);
+        if (l.kind === 'harvest') { x.kg += Number(l.kg) || 0; x.hasKg = true; if (Number(l.brix)) x.brix.push(Number(l.brix)); }
+        if (l.kind === 'water' && l.itemId === id) x.waterL += Number(l.liters) || 0;
+      }
+    }
+    const out = new Map();
+    for (const [id, x] of m) out.set(id, {
+      health: x.hn ? x.hs / x.hn : null,
+      posts: x.pn ? x.ps / x.pn : null,
+      broken: x.broken,
+      kg: x.hasKg ? x.kg : null,
+      brix: x.brix.length ? x.brix.reduce((a, b) => a + b, 0) / x.brix.length : null,
+      water: x.waterL || null
+    });
+    return out;
+  };
+  // Red to amber to green for t in 0..1.
+  C.ramp = t => {
+    t = Math.max(0, Math.min(1, t));
+    const A = [224, 49, 49], B = [242, 169, 0], G = [47, 158, 68];
+    const mix = (p, q, k) => p.map((v, i) => Math.round(v + (q[i] - v) * k));
+    const c = t < 0.5 ? mix(A, B, t * 2) : mix(B, G, (t - 0.5) * 2);
+    return 'rgb(' + c.join(',') + ')';
+  };
+  C.blueRamp = t => { t = Math.max(0, Math.min(1, t)); const a = [190, 225, 255], b = [10, 70, 160]; return 'rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(',') + ')'; };
+
   // ---------- record helpers ----------
   C.nextNum = (items, kind, scope) => {
     let m = 0;
@@ -114,7 +202,7 @@
   };
   C.LOG = {
     health: 'Health check', check: 'Post check', water: 'Irrigation', prune: 'Pruning', canopy: 'Canopy work',
-    feed: 'Fertilizer', spray: 'Pest control', harvest: 'Harvest', note: 'Note'
+    feed: 'Fertilizer', spray: 'Pest control', harvest: 'Harvest', mow: 'Mowing', note: 'Note'
   };
 
   C.itemTitle = (it, byId) => {
@@ -187,6 +275,7 @@
 
   // ---------- backup / merge ----------
   const KEEP = new Set(['item', 'log', 'plan']);
+  const BIG = new Set(['track', 'outline', 'rowIds']);
   C.cleanRecord = r => {
     if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
     if (typeof r.id !== 'string' || !r.id || r.id.length > 80) return null;
@@ -195,7 +284,7 @@
     for (const [k, v] of Object.entries(r)) {
       if (k.length > 40) continue;
       if (v === null || ['string', 'number', 'boolean'].includes(typeof v)) {
-        if (typeof v === 'string' && v.length > (k === 'photo' ? 3e6 : 5000)) continue;
+        if (typeof v === 'string' && v.length > (k === 'photo' ? 3e6 : BIG.has(k) ? 4e5 : 5000)) continue;
         if (typeof v === 'number' && !isFinite(v)) continue;
         out[k] = v;
       }

@@ -1,5 +1,5 @@
 /* Finca Tracker offline support: keeps the app and viewed map pictures on the phone. */
-const SHELL_CACHE = 'finca-shell-v1';
+const SHELL_CACHE = 'finca-shell-v2';
 const TILE_CACHE = 'finca-tiles-v1';
 const SHELL = ['./', 'index.html', 'styles.css', 'core.js', 'store.js', 'app.js', 'vendor/leaflet.js', 'vendor/leaflet.css',
   'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
